@@ -1,0 +1,289 @@
+# YTVideo
+
+YTVideo turns a written story into a narrated, illustrated MP4 video. It uses
+local AI tools to generate narration, align speech to timestamps, plan visual
+scenes, generate an image for each scene, and render the result with FFmpeg.
+
+The pipeline uses:
+
+- VibeVoice or Qwen3-TTS for narration
+- WhisperX for speech alignment
+- Ollama for writing image prompts
+- ComfyUI for image generation
+- FFmpeg for final video rendering
+
+## How it works
+
+The pipeline has six stages:
+
+1. `generate_audio` reads `story.txt` and creates `audio/narration.wav`.
+2. `align_audio` aligns the narration and creates
+   `timestamps/timestamps.json`.
+3. `create_scene_plan` converts aligned speech segments into
+   `scenes/scene_plan.json`.
+4. `generate_image_prompts` asks Ollama for one visual prompt per scene.
+5. `generate_images` sends those prompts to ComfyUI and saves numbered PNGs.
+6. `render_video` displays each image at its narration timestamp and creates
+   `final/<project-name>.mp4`.
+
+Every stage saves its result, so you can inspect or edit intermediate files and
+resume without regenerating the entire project.
+
+## Prerequisites
+
+The current setup targets Windows and PowerShell. A CUDA-capable NVIDIA GPU is
+strongly recommended for TTS, WhisperX, and image generation.
+
+Install:
+
+- Python 3.10 or 3.11
+- Git
+- FFmpeg, including `ffmpeg` and `ffprobe` on `PATH`
+- Ollama
+- ComfyUI with an SDXL-compatible checkpoint
+- VibeVoice or Qwen3-TTS
+- Current NVIDIA drivers and CUDA-compatible PyTorch for GPU acceleration
+
+Verify the command-line tools:
+
+```powershell
+python --version
+ffmpeg -version
+ffprobe -version
+ollama --version
+```
+
+## Install the main Python environment
+
+From the repository root:
+
+```powershell
+python -m venv .venv
+Set-ExecutionPolicy -Scope Process Bypass
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+```
+
+Install PyTorch using the command appropriate for your CUDA version or CPU from
+the official PyTorch installation selector. Then install the direct Python
+dependencies:
+
+```powershell
+pip install requests whisperx
+```
+
+Verify the environment:
+
+```powershell
+python -c "import torch; print(torch.__version__); print(torch.cuda.is_available())"
+python -c "import whisperx, requests; print('Core dependencies available')"
+```
+
+The first alignment run may download Whisper and language-alignment models.
+
+## Set up Ollama
+
+Start Ollama and install the model named in `config.json`. The current setting
+uses:
+
+```powershell
+ollama pull gemma4:12b
+ollama serve
+```
+
+If that name refers to a custom local model, create or install it first, or set
+`image_prompt_generation.model` to a model shown by `ollama list`. The default
+API endpoint is `http://localhost:11434/api/chat`.
+
+## Set up ComfyUI
+
+Install and start ComfyUI separately. The current configuration expects:
+
+- API server: `http://127.0.0.1:8188`
+- Output directory: `D:\Projects\ComfyUI\output`
+- Checkpoint: `sd_xl_base_1.0.safetensors`
+- Workflow: `pipeline/comfy_workflow_api/comfy_workflow_2d_api.json`
+
+Place the checkpoint in ComfyUI's checkpoint directory. If ComfyUI is installed
+elsewhere, update `comfyui.output_dir` in `config.json`.
+
+The workflow must contain one each of `CheckpointLoaderSimple`, `KSampler`,
+`EmptyLatentImage`, `VAEDecode`, and `SaveImage`. `LoraLoader` is optional. The
+pipeline finds nodes by their types and connections, not their numeric IDs.
+
+## Set up narration
+
+Select the backend through `tts.engine` in `config.json`.
+
+### VibeVoice
+
+The shared config currently uses:
+
+```json
+"tts": {
+  "engine": "vibevoice",
+  "voice": "James",
+  "model": "microsoft/VibeVoice-Realtime-0.5B"
+}
+```
+
+`pipeline/generate_audio.py` expects a separate VibeVoice checkout at
+`D:\Projects\VibeVoice` and its interpreter at
+`D:\Projects\VibeVoice\.venv\Scripts\python.exe`. Install VibeVoice and its
+dependencies according to its instructions, or change `VIBEVOICE_DIR` in that
+file to match your installation.
+
+### Qwen3-TTS
+
+Create a separate environment containing `qwen-tts`, PyTorch, and SoundFile,
+then configure its interpreter:
+
+```json
+"tts": {
+  "engine": "qwen3_tts",
+  "python": "D:\\Projects\\qwen-tts\\Scripts\\python.exe",
+  "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+  "voice": "Ryan",
+  "language": "English",
+  "instruct": "Calm, confident documentary narration with measured pacing.",
+  "device": "cuda:0",
+  "dtype": "bfloat16",
+  "attention": "sdpa"
+}
+```
+
+The 1.7B model supports delivery instructions. The smaller 0.6B CustomVoice
+model is lighter but does not use `instruct`.
+
+## Global configuration
+
+All projects use the repository-level `config.json`; project folders do not
+need their own config files. Its main sections are:
+
+- `tts`: narration engine, model, and voice
+- `alignment`: WhisperX model and batch size
+- `image_prompt_generation`: Ollama model and master prompt
+- `visual_style`: visual guidance and negative prompt
+- `images`: workflow, checkpoint, dimensions, and sampling options
+- `comfyui`: API endpoint and output directory
+
+Workflow names are resolved from `pipeline/comfy_workflow_api`. Master-prompt
+names are resolved from `pipeline/masterPrompts`.
+
+## Create a project
+
+Create a folder under `projects` with a UTF-8 `story.txt`:
+
+```text
+projects/
+  my_story/
+    story.txt
+```
+
+The folder name becomes the project name and video filename. The generated
+layout is:
+
+```text
+projects/my_story/
+  story.txt
+  audio/narration.wav
+  timestamps/timestamps.json
+  scenes/scene_plan.json
+  images/scene_01.png
+  images/scene_02.png
+  final/images.txt
+  final/my_story.mp4
+```
+
+## Choose which stages to run
+
+Stage calls are controlled in `main.py`. Currently, stages 1–5 are commented
+out and only `render_video(project)` runs. This is useful when all intermediate
+assets already exist.
+
+For a new project, enable all six calls:
+
+```python
+generate_audio(project)
+align_audio(project)
+create_scene_plan(project)
+generate_image_prompts(project)
+generate_images(project)
+render_video(project)
+```
+
+To resume after editing `scene_plan.json`, enable only:
+
+```python
+generate_images(project)
+render_video(project)
+```
+
+Rerunning `create_scene_plan` replaces existing image prompts. Image generation
+also overwrites existing scene images by default.
+
+## Run a project
+
+Activate the main environment, start the external services needed by the
+enabled stages, and run:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python main.py ".\projects\my_story"
+```
+
+For an existing project:
+
+```powershell
+python main.py ".\projects\apollo11"
+```
+
+The result is saved as
+`projects/<project-name>/final/<project-name>.mp4`.
+
+## Review and correct a video
+
+- Edit `timestamps/timestamps.json` when speech boundaries are wrong.
+- Edit narration, timing, or prompts in `scenes/scene_plan.json`.
+- Replace a poor image with the corresponding `images/scene_NN.png`.
+- Run only `render_video(project)` after timing or image changes.
+
+Image numbers must match their `scene_id`. Rendering fails for missing images or
+invalid and out-of-order timestamps instead of silently producing a shifted
+video.
+
+## Troubleshooting
+
+### `ffmpeg` or `ffprobe` is not recognized
+
+Add FFmpeg's `bin` directory to `PATH`, open a new terminal, and verify both
+commands using `ffmpeg -version` and `ffprobe -version`.
+
+### ComfyUI is unavailable
+
+Start ComfyUI, verify `comfyui.url`, and open
+`http://127.0.0.1:8188/system_stats` to confirm its API is reachable.
+
+### A generated ComfyUI image cannot be found
+
+Ensure `comfyui.output_dir` points to the exact ComfyUI output directory. The
+pipeline copies the API's returned file into the project's `images` directory.
+
+### Ollama requests fail
+
+Confirm Ollama is running and the configured model appears in:
+
+```powershell
+ollama list
+```
+
+### CUDA runs out of memory
+
+Reduce `alignment.batch_size`, use a smaller WhisperX or TTS model, reduce image
+dimensions, or run GPU-heavy stages separately.
+
+### Images do not match narration
+
+Compare the image's `scene_id`, `narration`, and `image_prompt` in
+`scene_plan.json`, then regenerate or replace that numbered image. If every
+later image is shifted, inspect scene start timestamps and rerun the renderer.

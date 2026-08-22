@@ -1,0 +1,7 @@
+# Project source material and generated media
+/projects/
+
+# Local Python environment and caches
+/.venv/
+__pycache__/
+*.py[cod]

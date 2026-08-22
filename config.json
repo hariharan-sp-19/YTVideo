@@ -1,0 +1,35 @@
+{
+  "tts": {
+    "engine": "vibevoice",
+    "voice": "James",
+    "model": "microsoft/VibeVoice-Realtime-0.5B"
+  },
+  "images": {
+    "engine": "comfyui",
+    "workflow": "comfy_workflow_2d_api.json",
+    "width": 1024,
+    "height": 576,
+    "checkpoint": "sd_xl_base_1.0.safetensors"
+  },
+  "comfyui": {
+    "url": "http://127.0.0.1:8188",
+    "output_dir": "D:\\Projects\\ComfyUI\\output"
+  },
+  "image_prompt_generation": {
+    "master_prompt": "sketch.txt",
+    "model": "gemma4:12b",
+    "think": true,
+    "num_predict": 2048,
+    "num_ctx": 8192
+  },
+  "visual_style": {
+    "style": "cinematic hand-drawn historical story illustration",
+    "composition": "cinematic widescreen composition, strong foreground and background separation",
+    "lighting": "dramatic cinematic lighting",
+    "negative_prompt": "blurry, low quality, malformed anatomy, text, watermark, logo, duplicated subjects"
+  },
+  "alignment": {
+    "model": "small",
+    "batch_size": 8
+  }
+}
