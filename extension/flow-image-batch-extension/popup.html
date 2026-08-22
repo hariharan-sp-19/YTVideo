@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Flow Image Batch</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <h1>Flow Image Batch</h1>
+      <p class="hint">Open your Flow project first. Start with one scene to validate the extension.</p>
+      <button id="folder" class="secondary">Choose output folder</button>
+      <p id="folder-status" class="hint">No images folder selected.</p>
+      <label>Scene-plan JSON<input id="file" type="file" accept="application/json,.json"></label>
+      <div class="row">
+        <label>Start scene<input id="start" type="number" min="1" value="1"></label>
+        <label>Scenes to run<input id="limit" type="number" min="1" value="1"></label>
+      </div>
+      <button id="run" disabled>Run batch</button>
+      <pre id="status">Choose your JSON file.</pre>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -111,6 +111,56 @@ The workflow must contain one each of `CheckpointLoaderSimple`, `KSampler`,
 `EmptyLatentImage`, `VAEDecode`, and `SaveImage`. `LoraLoader` is optional. The
 pipeline finds nodes by their types and connections, not their numeric IDs.
 
+## Optional Google Flow image extension
+
+The repository includes the unpacked Chrome extension
+`extension/flow-image-batch-extension`. It provides an alternative to the
+ComfyUI image-generation stage by submitting the prompts from a scene plan to
+an open Google Flow project and downloading the results as correctly numbered
+scene images.
+
+Use this route when you want Google Flow to generate the images:
+
+1. Run the pipeline through `generate_image_prompts(project)` so that
+   `projects/<name>/scenes/scene_plan.json` contains an `image_prompt` for every
+   scene.
+2. In Chrome, open `chrome://extensions`.
+3. Enable **Developer mode**.
+4. Click **Load unpacked** and select
+   `extension/flow-image-batch-extension`.
+5. Open a Google Flow project at `https://labs.google/fx/tools/flow/` and choose
+   the desired image model, aspect ratio, and other settings in Flow.
+6. Open the extension and click **Choose output folder**. Select the existing
+   `projects/<name>/images` folder.
+7. Select `projects/<name>/scenes/scene_plan.json` as the scene-plan JSON.
+8. Set **Start scene** and **Scenes to run**. Start with one scene to verify the
+   setup, then run the remaining batch.
+9. Keep the Flow tab open and visible until the batch finishes.
+10. After the images are downloaded, skip `generate_images(project)` and run
+    `render_video(project)`.
+
+The extension names downloads `scene_01.png`, `scene_02.png`, and so on using
+each entry's `scene_id`, which is the format expected by the renderer. Existing
+files with the same names can be overwritten.
+
+Chrome asks for permission to debug the active Flow tab. The extension uses the
+debugger permission to provide trusted keyboard input and click Flow's Create
+button. It also uses folder access to save images directly without displaying a
+Save As dialog for every scene. Only load unpacked extension code that you have
+reviewed and trust.
+
+The extension waits for a newly created Flow image and ignores image tiles that
+were already present. It stops at the first failure and reports the affected
+scene ID. To resume, reopen the popup, set **Start scene** to that scene, choose
+the number of remaining scenes, and start another batch. It does not bypass
+Google Flow credits, rate limits, account requirements, or safety policies.
+
+The extension relies on Google Flow's current page structure. If Flow changes
+its URL, prompt editor, Create button, or generated-image markup, its selectors
+may need to be updated. See the
+[extension quick-start](extension/flow-image-batch-extension/README.md) for its
+focused usage guide.
+
 ## Set up narration
 
 Select the backend through `tts.engine` in `config.json`.
