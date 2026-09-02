@@ -1,10 +1,4 @@
-"""Generate story-scene images through the configured ComfyUI API workflow.
-
-The workflow is discovered by node type and graph connections, so this module
-does not depend on ComfyUI's numeric node IDs. The supplied API workflow must
-contain one KSampler, EmptyLatentImage, CheckpointLoaderSimple, and SaveImage.
-LoraLoader is optional and is configured only when present in the graph.
-"""
+"""Generate story-scene images with the Z-Image-Turbo ComfyUI API workflow."""
 
 from __future__ import annotations
 
@@ -81,17 +75,26 @@ class WorkflowGraph:
     def resolve(self) -> dict[str, tuple[str, dict[str, Any]]]:
         sampler_id, sampler = self.one("KSampler")
         positive = self.connected_node(sampler, "positive", "CLIPTextEncode")
-        negative = self.connected_node(sampler, "negative", "CLIPTextEncode")
-        latent = self.connected_node(sampler, "latent_image", "EmptyLatentImage")
-        model = self.connected_node(sampler, "model")
-        if model[1].get("class_type") not in {
-            "LoraLoader", "CheckpointLoaderSimple"
-        }:
+        negative = self.connected_node(
+            sampler, "negative", "ConditioningZeroOut"
+        )
+        latent = self.connected_node(
+            sampler, "latent_image", "EmptySD3LatentImage"
+        )
+        sampling_model = self.connected_node(
+            sampler, "model", "ModelSamplingAuraFlow"
+        )
+        diffusion_model = self.connected_node(
+            sampling_model[1], "model", "UNETLoader"
+        )
+        if diffusion_model[1].get("inputs", {}).get("unet_name") != (
+            "z_image_turbo_bf16.safetensors"
+        ):
             raise WorkflowError(
-                "KSampler model must come from LoraLoader or "
-                "CheckpointLoaderSimple"
+                "UNETLoader must use z_image_turbo_bf16.safetensors"
             )
-        checkpoint = self.one("CheckpointLoaderSimple")
+        self.one("CLIPLoader")
+        self.one("VAELoader")
         save = self.one("SaveImage")
 
         # Confirm that the save node ultimately receives this sampler's output.
@@ -111,9 +114,8 @@ class WorkflowGraph:
             "positive": positive,
             "negative": negative,
             "latent": latent,
-            "model": model,
-            "checkpoint": checkpoint,
-            "lora": model if model[1].get("class_type") == "LoraLoader" else None,
+            "model": sampling_model,
+            "diffusion_model": diffusion_model,
             "save": save,
             "decode": (save_source_id, save_source),
         }
@@ -161,28 +163,15 @@ def _runtime_settings(project: Any) -> dict[str, Any]:
             _config(project, "comfyui", "url", DEFAULT_COMFY_URL)
         ).rstrip("/"),
         "output_dir": output_dir.resolve(),
-        "negative_prompt": _config(
-            project, "visual_style", "negative_prompt", None
-        ),
-        "checkpoint": _config(
-            project, "images", "checkpoint", "sd_xl_base_1.0.safetensors"
-        ),
         "trigger_word": str(
             _config(project, "visual_style", "trigger_word", "")
         ).strip(),
-        "lora_name": _config(project, "visual_style", "lora_name", ""),
-        "lora_model_strength": float(
-            _config(project, "visual_style", "lora_model_strength", 0.50)
-        ),
-        "lora_clip_strength": float(
-            _config(project, "visual_style", "lora_clip_strength", 0.50)
-        ),
         "width": int(_config(project, "images", "width", 1344)),
         "height": int(_config(project, "images", "height", 768)),
-        "steps": int(_config(project, "images", "steps", 32)),
-        "cfg": float(_config(project, "images", "cfg", 5.5)),
-        "sampler_name": _config(project, "images", "sampler", "dpmpp_2m"),
-        "scheduler": _config(project, "images", "scheduler", "karras"),
+        "steps": int(_config(project, "images", "steps", 8)),
+        "cfg": float(_config(project, "images", "cfg", 1.0)),
+        "sampler_name": _config(project, "images", "sampler", "res_multistep"),
+        "scheduler": _config(project, "images", "scheduler", "simple"),
         "denoise": float(_config(project, "images", "denoise", 1.0)),
         "timeout_seconds": int(
             _config(project, "images", "generation_timeout_seconds", 600)
@@ -211,6 +200,17 @@ def check_comfyui(session: requests.Session, comfy_url: str) -> None:
 
 def generate_images(project: Any) -> None:
     """Generate one image for every scene in ``project.scene_plan``."""
+    engine = str(_config(project, "images", "engine", "comfyui")).strip().lower()
+    if engine == "gemini":
+        from pipeline.generate_images_gemini import generate_images_gemini
+
+        generate_images_gemini(project)
+        return
+    if engine != "comfyui":
+        raise ValueError(
+            f"Unsupported images.engine {engine!r}; expected 'comfyui' or 'gemini'"
+        )
+
     if not project.scene_plan.exists():
         raise FileNotFoundError(f"Scene plan not found: {project.scene_plan}")
 
@@ -236,17 +236,7 @@ def generate_images(project: Any) -> None:
     print(f"Workflow: {workflow_path.name}")
     print(f"ComfyUI: {settings['comfy_url']}")
     print(f"Size   : {settings['width']}x{settings['height']}")
-    print(f"Checkpoint: {settings['checkpoint']}")
-    if nodes["lora"] is not None:
-        configured_lora = settings["lora_name"] or nodes["lora"][1]["inputs"].get(
-            "lora_name", "(workflow default)"
-        )
-        print(
-            "LoRA   : "
-            f"{configured_lora} "
-            f"({settings['lora_model_strength']:.2f}/"
-            f"{settings['lora_clip_strength']:.2f})"
-        )
+    print("Model  : z_image_turbo_bf16.safetensors")
 
     for scene in scenes:
         destination = project.images_dir / f"scene_{int(scene['scene_id']):02d}.png"
@@ -319,18 +309,11 @@ def generate_scene(
     workflow = copy.deepcopy(base_workflow)
 
     positive_id = nodes["positive"][0]
-    negative_id = nodes["negative"][0]
     sampler_id = nodes["sampler"][0]
     latent_id = nodes["latent"][0]
-    lora_node = nodes["lora"]
-    checkpoint_id = nodes["checkpoint"][0]
     save_id = nodes["save"][0]
 
     workflow[positive_id]["inputs"]["text"] = image_prompt
-    if settings["negative_prompt"] is not None:
-        workflow[negative_id]["inputs"]["text"] = str(
-            settings["negative_prompt"]
-        ).strip()
 
     sampler_inputs = workflow[sampler_id]["inputs"]
     sampler_inputs.update(
@@ -351,20 +334,6 @@ def generate_scene(
             "batch_size": 1,
         }
     )
-
-    workflow[checkpoint_id]["inputs"]["ckpt_name"] = settings["checkpoint"]
-
-    if lora_node is not None:
-        lora_id = lora_node[0]
-        lora_inputs = workflow[lora_id]["inputs"]
-        if settings["lora_name"]:
-            lora_inputs["lora_name"] = settings["lora_name"]
-        lora_inputs.update(
-            {
-                "strength_model": settings["lora_model_strength"],
-                "strength_clip": settings["lora_clip_strength"],
-            }
-        )
 
     prefix = f"{project.name}_scene_{scene_id:02d}"
     workflow[save_id]["inputs"]["filename_prefix"] = prefix

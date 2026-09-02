@@ -97,19 +97,37 @@ API endpoint is `http://localhost:11434/api/chat`.
 
 ## Set up ComfyUI
 
-Install and start ComfyUI separately. The current configuration expects:
+Install and start ComfyUI separately. Image generation uses Z-Image-Turbo only:
 
 - API server: `http://127.0.0.1:8188`
 - Output directory: `D:\Projects\ComfyUI\output`
-- Checkpoint: `sd_xl_base_1.0.safetensors`
-- Workflow: `pipeline/comfy_workflow_api/comfy_workflow_2d_api.json`
+- Diffusion model: `z_image_turbo_bf16.safetensors`
+- Text encoder: `qwen_3_4b.safetensors`
+- VAE: `ae.safetensors`
+- Workflow: `pipeline/comfy_workflow_api/image_z_image_turbo.json`
 
-Place the checkpoint in ComfyUI's checkpoint directory. If ComfyUI is installed
-elsewhere, update `comfyui.output_dir` in `config.json`.
+If ComfyUI is installed elsewhere, update `comfyui.output_dir` in `config.json`.
+The pipeline validates the Z-Image graph by node types and connections rather
+than relying on numeric node IDs.
 
-The workflow must contain one each of `CheckpointLoaderSimple`, `KSampler`,
-`EmptyLatentImage`, `VAEDecode`, and `SaveImage`. `LoraLoader` is optional. The
-pipeline finds nodes by their types and connections, not their numeric IDs.
+## Optional Gemini image generation
+
+Set `images.engine` in `config.json` to `"gemini"` to generate scene images
+with the Gemini API instead of local ComfyUI. The API key is read only from the
+environment:
+
+```powershell
+$env:GEMINI_API_KEY = "your-api-key"
+.\.venv\Scripts\python.exe -c "from pipeline.project import StoryProject; from pipeline.generate_images import generate_images; generate_images(StoryProject(r'projects\meditation'))"
+```
+
+The `gemini` configuration controls the model, 16:9 output, timeout, retries,
+and spacing between requests. The default 120-second interval is conservative
+for a one-request-per-minute limit. Existing `scene_XX.png` files are skipped
+when `images.overwrite` is false, so rerunning the command resumes at the first
+missing scene. Transient 429 and server errors use exponential backoff. Check
+the active model quota in Google AI Studio because limits are applied per
+project and can change by account tier.
 
 ## Optional Google Flow image extension
 
@@ -214,7 +232,7 @@ need their own config files. Its main sections are:
 - `alignment`: WhisperX model and batch size
 - `image_prompt_generation`: Ollama model and master prompt
 - `visual_style`: visual guidance and negative prompt
-- `images`: workflow, checkpoint, dimensions, and sampling options
+- `images`: Z-Image workflow, dimensions, and sampling options
 - `comfyui`: API endpoint and output directory
 
 Workflow names are resolved from `pipeline/comfy_workflow_api`. Master-prompt
@@ -270,7 +288,8 @@ render_video(project)
 ```
 
 Rerunning `create_scene_plan` replaces existing image prompts. Image generation
-also overwrites existing scene images by default.
+skips existing scene images while `images.overwrite` is false; set it to true
+only when every selected scene should be regenerated.
 
 ## Run a project
 

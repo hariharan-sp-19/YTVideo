@@ -101,25 +101,34 @@ async function runBatch({ tabId, scenes }) {
   await chrome.debugger.attach({ tabId }, '1.3');
 
   try {
-    for (const scene of scenes) {
+    for (const [sceneIndex, scene] of scenes.entries()) {
       report({ currentSceneId: scene.scene_id });
       const prepared = await sendToTab(tabId, { type: 'flow:preparePrompt' });
       if (!prepared?.ok) throw new Error(prepared?.error || 'Could not prepare Flow prompt.');
 
       await typeTrustedText(tabId, scene.image_prompt);
-      await new Promise((resolve) => setTimeout(resolve, 350));
-
-      const button = await sendToTab(tabId, { type: 'flow:getGenerateButtonPosition' });
+      const button = await sendToTab(tabId, {
+        type: 'flow:waitForEnabledGenerateButtonPosition', timeoutMs: 300000
+      });
       if (!button?.ok) throw new Error(button?.error || 'Could not locate the enabled Flow Create button.');
       await clickTrusted(tabId, button.x, button.y);
 
       const result = await sendToTab(tabId, {
-        type: 'flow:waitForNewImage', priorTileIds: prepared.priorTileIds, timeoutMs: 180000
+        type: 'flow:waitForNewImage', priorImageIds: prepared.priorImageIds, timeoutMs: 180000
       });
       if (!result?.ok) throw new Error(result?.error || 'Flow did not return an image.');
 
       await saveImageToFolder(scene.scene_id, result.imageUrl);
       report({ completed: activeRun.completed + 1 });
+
+      if (sceneIndex < scenes.length - 1) {
+        const ready = await sendToTab(tabId, {
+          type: 'flow:waitUntilReadyForNextPrompt', timeoutMs: 300000
+        });
+        if (!ready?.ok) {
+          throw new Error(ready?.error || 'Flow was not ready for the next prompt.');
+        }
+      }
     }
     report({ state: 'complete', currentSceneId: null });
   } catch (error) {

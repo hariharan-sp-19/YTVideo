@@ -19,7 +19,8 @@ The extension injects its Flow helper automatically, including if the Flow tab w
 ## Notes
 
 - Keep the Flow tab open and visible while a run is active.
-- The extension waits for a new `data-tile-id`; older images in the Flow project are ignored.
+- The extension tracks Flow media IDs in generated-image URLs; older images in the project are ignored.
 - Images are written directly into the chosen folder, so there is no per-image Save As dialog.
+- After each download, it waits up to five minutes for the empty `What do you want to create?` editor and its Create control. After entering the next prompt, it waits for Create to become enabled before clicking it.
 - It stops on the first failure and reports the scene ID so you can retry from that scene.
 - It does not bypass Flow credit, rate-limit, or policy controls.

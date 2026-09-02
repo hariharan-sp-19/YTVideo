@@ -6,10 +6,24 @@
   },
   "images": {
     "engine": "comfyui",
-    "workflow": "comfy_workflow_2d_api.json",
-    "width": 1024,
-    "height": 576,
-    "checkpoint": "sd_xl_base_1.0.safetensors"
+    "workflow": "image_z_image_turbo.json",
+    "width": 1344,
+    "height": 768,
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "res_multistep",
+    "scheduler": "simple",
+    "denoise": 1.0,
+    "overwrite": false
+  },
+  "gemini": {
+    "model": "gemini-3.1-flash-image",
+    "api_key_env": "GEMINI_API_KEY",
+    "interval_seconds": 120,
+    "timeout_seconds": 300,
+    "max_retries": 4,
+    "aspect_ratio": "16:9",
+    "image_size": "1K"
   },
   "comfyui": {
     "url": "http://127.0.0.1:8188",
