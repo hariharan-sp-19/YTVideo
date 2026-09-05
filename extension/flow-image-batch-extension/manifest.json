@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Flow Image Batch Downloader",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Generate and download a scene-plan image batch in Google Flow.",
   "permissions": ["activeTab", "debugger", "storage", "tabs", "scripting"],
-  "host_permissions": ["https://labs.google/*", "https://flow-content.google/*"],
+  "host_permissions": ["https://flow.google.com/*", "https://flow-content.google/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_popup": "popup.html", "default_title": "Flow Image Batch" },
   "content_scripts": [
     {
-      "matches": ["https://labs.google/fx/tools/flow/*"],
+      "matches": ["https://flow.google.com/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

@@ -39,6 +39,16 @@ function show(value) {
   status.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
+function isGoogleFlowUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return false;
+    return url.hostname === 'flow.google.com';
+  } catch (_) {
+    return false;
+  }
+}
+
 fileInput.addEventListener('change', async () => {
   const file = fileInput.files[0];
   if (!file) return;
@@ -74,8 +84,8 @@ runButton.addEventListener('click', async () => {
   if (!scenes.length) return show('No scenes match that starting scene.');
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.url?.startsWith('https://labs.google/fx/tools/flow/')) {
-    return show('Open your Google Flow project, then reopen this popup.');
+  if (!isGoogleFlowUrl(tab?.url)) {
+    return show(`Open your Google Flow project, then reopen this popup. Active page: ${tab?.url || 'unknown'}`);
   }
   const result = await chrome.runtime.sendMessage({ type: 'flow:startBatch', tabId: tab.id, scenes });
   show(result.ok ? `Started ${scenes.length} scene(s). Keep the Flow tab open.` : result.error);

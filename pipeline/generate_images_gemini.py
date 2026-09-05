@@ -8,13 +8,37 @@ import json
 import os
 import random
 import time
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import requests
+from PIL import Image, UnidentifiedImageError
 
 
-GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1/models"
+ASPECT_RATIO_ENUMS = {
+    "1:1": "ASPECT_RATIO_ONE_BY_ONE",
+    "1:4": "ASPECT_RATIO_ONE_BY_FOUR",
+    "1:8": "ASPECT_RATIO_ONE_BY_EIGHT",
+    "2:3": "ASPECT_RATIO_TWO_BY_THREE",
+    "3:2": "ASPECT_RATIO_THREE_BY_TWO",
+    "3:4": "ASPECT_RATIO_THREE_BY_FOUR",
+    "4:1": "ASPECT_RATIO_FOUR_BY_ONE",
+    "4:3": "ASPECT_RATIO_FOUR_BY_THREE",
+    "4:5": "ASPECT_RATIO_FOUR_BY_FIVE",
+    "5:4": "ASPECT_RATIO_FIVE_BY_FOUR",
+    "8:1": "ASPECT_RATIO_EIGHT_BY_ONE",
+    "9:16": "ASPECT_RATIO_NINE_BY_SIXTEEN",
+    "16:9": "ASPECT_RATIO_SIXTEEN_BY_NINE",
+    "21:9": "ASPECT_RATIO_TWENTY_ONE_BY_NINE",
+}
+IMAGE_SIZE_ENUMS = {
+    "512": "IMAGE_SIZE_FIVE_TWELVE",
+    "1K": "IMAGE_SIZE_ONE_K",
+    "2K": "IMAGE_SIZE_TWO_K",
+    "4K": "IMAGE_SIZE_FOUR_K",
+}
 
 
 class GeminiImageError(RuntimeError):
@@ -47,12 +71,37 @@ def _validate_settings(settings: dict[str, Any]) -> None:
         raise ValueError("gemini.interval_seconds must be at least 60 seconds")
     if settings["timeout_seconds"] <= 0:
         raise ValueError("gemini.timeout_seconds must be positive")
+    if settings["aspect_ratio"] not in ASPECT_RATIO_ENUMS:
+        supported = ", ".join(ASPECT_RATIO_ENUMS)
+        raise ValueError(f"Unsupported Gemini aspect ratio; choose one of: {supported}")
+    if settings["image_size"] not in IMAGE_SIZE_ENUMS:
+        supported = ", ".join(IMAGE_SIZE_ENUMS)
+        raise ValueError(f"Unsupported Gemini image size; choose one of: {supported}")
     if settings["max_retries"] < 0:
         raise ValueError("gemini.max_retries cannot be negative")
 
 
 def _image_content(payload: dict[str, Any]) -> tuple[str, str]:
     candidates: list[dict[str, Any]] = []
+    for candidate in payload.get("candidates", []):
+        if not isinstance(candidate, dict):
+            continue
+        content = candidate.get("content", {})
+        if not isinstance(content, dict):
+            continue
+        for part in content.get("parts", []):
+            if not isinstance(part, dict):
+                continue
+            inline_data = part.get("inlineData") or part.get("inline_data")
+            if isinstance(inline_data, dict):
+                data = inline_data.get("data")
+                if isinstance(data, str):
+                    return (
+                        inline_data.get("mimeType")
+                        or inline_data.get("mime_type")
+                        or "image/jpeg",
+                        data,
+                    )
     output_image = payload.get("output_image")
     if isinstance(output_image, dict):
         candidates.append(output_image)
@@ -66,21 +115,32 @@ def _image_content(payload: dict[str, Any]) -> tuple[str, str]:
                 candidates.extend(x for x in step["content"] if isinstance(x, dict))
     for item in reversed(candidates):
         if item.get("type") == "image" and isinstance(item.get("data"), str):
-            return item.get("mime_type", "image/png"), item["data"]
+            return item.get("mime_type", "image/jpeg"), item["data"]
     raise GeminiImageError("Gemini returned no image output")
 
 
-def _decode_png(payload: dict[str, Any]) -> bytes:
+def _decode_image_as_png(payload: dict[str, Any]) -> bytes:
     mime_type, encoded = _image_content(payload)
-    if mime_type != "image/png":
-        raise GeminiImageError(f"Gemini returned {mime_type!r}; expected 'image/png'")
+    if mime_type not in {"image/jpeg", "image/png"}:
+        raise GeminiImageError(
+            f"Gemini returned {mime_type!r}; expected an image/jpeg or image/png response"
+        )
     try:
-        image = base64.b64decode(encoded, validate=True)
+        image_bytes = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise GeminiImageError("Gemini returned invalid base64 image data") from exc
-    if not image.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise GeminiImageError("Gemini image data is not a valid PNG")
-    return image
+    try:
+        with Image.open(BytesIO(image_bytes)) as source:
+            source.load()
+            image = source.convert("RGB")
+            output = BytesIO()
+            image.save(output, format="PNG")
+    except (UnidentifiedImageError, OSError) as exc:
+        raise GeminiImageError("Gemini returned data that is not a valid image") from exc
+    png = output.getvalue()
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise GeminiImageError("Could not convert Gemini's image response to PNG")
+    return png
 
 
 def _retry_delay(response: requests.Response | None, interval: float, attempt: int) -> float:
@@ -94,21 +154,26 @@ def _retry_delay(response: requests.Response | None, interval: float, attempt: i
 
 
 def _request_image(session: requests.Session, api_key: str, prompt: str, settings: dict[str, Any]) -> bytes:
+    url = f"{GEMINI_API_BASE_URL}/{settings['model']}:generateContent"
     request_body = {
-        "model": settings["model"],
-        "input": prompt,
-        "response_format": {
-            "type": "image",
-            "mime_type": "image/png",
-            "aspect_ratio": settings["aspect_ratio"],
-            "image_size": settings["image_size"],
+        "contents": [
+            {"role": "user", "parts": [{"text": prompt}]},
+        ],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "responseFormat": {
+                "image": {
+                    "aspectRatio": ASPECT_RATIO_ENUMS[settings["aspect_ratio"]],
+                    "imageSize": IMAGE_SIZE_ENUMS[settings["image_size"]],
+                }
+            },
         },
     }
     for attempt in range(settings["max_retries"] + 1):
         response: requests.Response | None = None
         try:
             response = session.post(
-                GEMINI_INTERACTIONS_URL,
+                url,
                 headers={"x-goog-api-key": api_key},
                 json=request_body,
                 timeout=settings["timeout_seconds"],
@@ -116,7 +181,7 @@ def _request_image(session: requests.Session, api_key: str, prompt: str, setting
             if response.status_code == 429 or response.status_code >= 500:
                 raise requests.HTTPError(response=response)
             response.raise_for_status()
-            return _decode_png(response.json())
+            return _decode_image_as_png(response.json())
         except (requests.RequestException, ValueError, GeminiImageError) as exc:
             retryable = response is None or response.status_code == 429 or response.status_code >= 500
             if not retryable or attempt >= settings["max_retries"]:
@@ -130,7 +195,18 @@ def _request_image(session: requests.Session, api_key: str, prompt: str, setting
                     "Gemini image request failed" + (f": {detail}" if detail else "")
                 ) from exc
             delay = _retry_delay(response, settings["interval_seconds"], attempt)
-            print(f"Gemini request retry {attempt + 1}: waiting {delay:.0f}s")
+            if response is None:
+                reason = str(exc)
+            else:
+                try:
+                    reason = response.json().get("error", {}).get("message", "")
+                except ValueError:
+                    reason = response.text[:300]
+                reason = f"HTTP {response.status_code}" + (f": {reason}" if reason else "")
+            print(
+                f"Gemini request retry {attempt + 1} after {reason}: "
+                f"waiting {delay:.0f}s"
+            )
             time.sleep(delay)
     raise GeminiImageError("Gemini retry loop ended unexpectedly")
 
@@ -172,7 +248,7 @@ def generate_images_gemini(project: Any) -> None:
 
     print("\n[5/6] Generating scene images with Gemini")
     print(f"Model   : {settings['model']}")
-    print(f"Format  : {settings['aspect_ratio']} {settings['image_size']} PNG")
+    print(f"Format  : {settings['aspect_ratio']} {settings['image_size']} JPEG -> PNG")
     print(f"Interval: {settings['interval_seconds']:.0f}s")
     print(f"Pending : {len(pending)}/{len(scenes)}")
     if not pending:

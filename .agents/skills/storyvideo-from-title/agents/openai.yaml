@@ -1,0 +1,4 @@
+interface:
+  display_name: "StoryVideo from Title"
+  short_description: "Turn one title into a rendered StoryVideo"
+  default_prompt: "Run StoryVideo mode (prompts, finish, or full) for this title or project:"

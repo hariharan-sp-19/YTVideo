@@ -5,7 +5,7 @@
     "model": "microsoft/VibeVoice-Realtime-0.5B"
   },
   "images": {
-    "engine": "comfyui",
+    "engine": "gemini",
     "workflow": "image_z_image_turbo.json",
     "width": 1344,
     "height": 768,

@@ -1,4 +1,9 @@
 let activeRun = null;
+const GENERATION_DELAY_MS = 90_000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function sendToTab(tabId, message) {
   return chrome.tabs.sendMessage(tabId, message);
@@ -122,15 +127,23 @@ async function runBatch({ tabId, scenes }) {
       report({ completed: activeRun.completed + 1 });
 
       if (sceneIndex < scenes.length - 1) {
+        report({
+          state: 'waiting',
+          currentSceneId: null,
+          nextGenerationAt: Date.now() + GENERATION_DELAY_MS
+        });
+        await sleep(GENERATION_DELAY_MS);
+
         const ready = await sendToTab(tabId, {
           type: 'flow:waitUntilReadyForNextPrompt', timeoutMs: 300000
         });
         if (!ready?.ok) {
           throw new Error(ready?.error || 'Flow was not ready for the next prompt.');
         }
+        report({ state: 'running', nextGenerationAt: null });
       }
     }
-    report({ state: 'complete', currentSceneId: null });
+    report({ state: 'complete', currentSceneId: null, nextGenerationAt: null });
   } catch (error) {
     const sceneId = activeRun.currentSceneId;
     report({
@@ -149,7 +162,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: 'Open Google Flow in the active tab first.' });
       return;
     }
-    if (activeRun?.state === 'running') {
+    if (activeRun?.state === 'running' || activeRun?.state === 'waiting') {
       sendResponse({ ok: false, error: 'A batch is already running.' });
       return;
     }

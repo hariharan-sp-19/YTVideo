@@ -1,9 +1,9 @@
 write a deeply engaging, fact-based story script about [TITLE] for Youtube 3-4 min video for general audience curious abt history. Begin with a compelling hook, then build the narrative through vivid scenes, human stakes, tension, discoveries, and a satisfying conclusion. Explain not only what happened, but why it mattered, providing meaningful historical, scientific, or cultural depth.
-Every factual claim must be accurate and verifiable. Clearly distinguish confirmed facts from uncertainty, interpretation, legend, or disputed accounts. Never invent events, quotations, statistics, or characters. Keep the writing natural, emotionally resonant, and easy to follow without sacrificing nuance.
+Every factual claim must be accurate and verifiable. Clearly distinguish confirmed facts from uncertainty, interpretation, legend, or disputed accounts naturally within the narration. Never invent events, quotations, statistics, or characters. Keep the writing natural, emotionally resonant, and easy to follow without sacrificing nuance.
 Structure the script with:
 - A powerful opening hook
 - Essential context and key people
 - A clear chronological or thematic narrative
 - Turning points and surprising verified details
 - A thoughtful conclusion that connects the story to its wider significance
-  Keep the final script under 4,000 words. Output only the finished script, followed by a short Sources and Fact-Check Notes section listing the key sources and any important uncertainties.
+Target no more than 3,000 words. The absolute hard ceiling is 3,500 words and must never be exceeded. If a draft is longer, revise it down before responding. Output only the finished narration script. Do not include a source list, citations, footnotes, URLs, headings, fact-check notes, research notes, or any other commentary outside the narration.

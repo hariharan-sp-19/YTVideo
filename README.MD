@@ -146,7 +146,7 @@ Use this route when you want Google Flow to generate the images:
 3. Enable **Developer mode**.
 4. Click **Load unpacked** and select
    `extension/flow-image-batch-extension`.
-5. Open a Google Flow project at `https://labs.google/fx/tools/flow/` and choose
+5. Open a Google Flow project at `https://flow.google.com/` and choose
    the desired image model, aspect ratio, and other settings in Flow.
 6. Open the extension and click **Choose output folder**. Select the existing
    `projects/<name>/images` folder.
@@ -168,10 +168,12 @@ Save As dialog for every scene. Only load unpacked extension code that you have
 reviewed and trust.
 
 The extension waits for a newly created Flow image and ignores image tiles that
-were already present. It stops at the first failure and reports the affected
-scene ID. To resume, reopen the popup, set **Start scene** to that scene, choose
-the number of remaining scenes, and start another batch. It does not bypass
-Google Flow credits, rate limits, account requirements, or safety policies.
+were already present. After saving each image, it waits 90 seconds before
+preparing the next generation; no delay is added after the final scene. It
+stops at the first failure and reports the affected scene ID. To resume, reopen
+the popup, set **Start scene** to that scene, choose the number of remaining
+scenes, and start another batch. It does not bypass Google Flow credits, rate
+limits, account requirements, or safety policies.
 
 The extension relies on Google Flow's current page structure. If Flow changes
 its URL, prompt editor, Create button, or generated-image markup, its selectors

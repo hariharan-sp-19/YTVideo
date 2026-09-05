@@ -1,28 +1,56 @@
-const PROMPT_SELECTOR = '[role="textbox"][data-slate-editor="true"]';
+const PROMPT_SELECTORS = [
+  'flow-rich-text-editor .ProseMirror[contenteditable="true"]',
+  '.prosemirror-editor .ProseMirror[contenteditable="true"]',
+  '[role="textbox"][data-slate-editor="true"]'
+];
 const PROMPT_PLACEHOLDER = 'What do you want to create?';
 
 function promptEditorWithExpectedPlaceholder() {
-  return [...document.querySelectorAll(PROMPT_SELECTOR)].find((editor) =>
-    [...editor.querySelectorAll('[data-slate-placeholder="true"]')]
-      .some((placeholder) => placeholder.textContent.trim() === PROMPT_PLACEHOLDER)
-  );
+  const editors = [...document.querySelectorAll(PROMPT_SELECTORS.join(','))];
+  return editors.find((editor) => {
+    const container = editor.closest('flow-rich-text-editor, .prosemirror-editor') || editor;
+    const placeholders = container.querySelectorAll(
+      '[data-slate-placeholder="true"], .prosemirror-placeholder'
+    );
+    return [...placeholders].some(
+      (placeholder) => placeholder.textContent.trim() === PROMPT_PLACEHOLDER
+    );
+  });
 }
 
 function generatedImages() {
-  return [...document.querySelectorAll('img[src*="/fx/api/trpc/media.getMediaUrlRedirect?name="]')]
+  const selector = [
+    'img[alt="Generated image"]',
+    '[data-tile-id] img[src]',
+    'img[src*="media.getMediaUrlRedirect"]',
+    'img[src*="flow-content.google"]'
+  ].join(',');
+
+  const generated = [...document.querySelectorAll(selector)]
     .map((image) => ({
-      id: new URL(image.src, location.href).searchParams.get('name'),
+      id: image.closest('[data-tile-id]')?.dataset.tileId ||
+        new URL(image.currentSrc || image.src, location.href).searchParams.get('name') ||
+        image.currentSrc || image.src,
       image
     }))
     .filter(({ id, image }) => id && image.src);
+
+  return [...new Map(generated.map((entry) => [entry.id, entry])).values()];
 }
 
 function generateButton() {
-  return [...document.querySelectorAll('button')]
-    .find((button) =>
-      button.querySelector('i')?.textContent.trim() === 'arrow_forward' &&
-      [...button.querySelectorAll('span')].some((span) => span.textContent.trim() === 'Create')
-    );
+  const labelled = document.querySelector(
+    'flow-generate-icon-button button[aria-label="Start generation"], ' +
+    'button[aria-label="Start generation"]'
+  );
+  if (labelled && labelled.textContent.trim().includes('Create')) return labelled;
+
+  return [...document.querySelectorAll('button')].find((button) =>
+    [...button.querySelectorAll('mat-icon, i')]
+      .some((icon) => icon.textContent.trim() === 'arrow_forward') &&
+    [...button.querySelectorAll('span')]
+      .some((span) => span.textContent.trim() === 'Create')
+  );
 }
 
 function enabledGenerateButton() {
@@ -60,7 +88,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     (async () => {
       const started = Date.now();
       while (Date.now() - started < timeoutMs) {
-        if (promptEditorWithExpectedPlaceholder() && generateButton()) {
+        if (promptEditorWithExpectedPlaceholder() && enabledGenerateButton()) {
           sendResponse({ ok: true });
           return;
         }
@@ -68,7 +96,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
       sendResponse({
         ok: false,
-        error: `Timed out after ${Math.round(timeoutMs / 60000)} minutes waiting for the empty Flow prompt editor and Create control.`
+        error: `Timed out after ${Math.round(timeoutMs / 60000)} minutes waiting for the empty Flow prompt editor and enabled Create control.`
       });
     })();
     return true;

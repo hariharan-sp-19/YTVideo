@@ -27,7 +27,7 @@ def main():
     project.create_output_directories()
 
     print("\n================================")
-        print("YTVIDEO")
+    print("YTVIDEO")
     print("================================")
     print(f"Project : {project.name}")
     print(f"Story   : {project.story}")
