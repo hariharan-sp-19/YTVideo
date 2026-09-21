@@ -1,54 +1,31 @@
 ---
 name: storyvideo-from-title
-description: "Create or resume a local StoryVideo from a title in one of three modes: story through image prompts, image generation through final video, or the complete title-to-video workflow. Uses GPT-5.6 Sol for writing, local Python for audio/alignment/rendering, and Higgsfield Nano Banana 2 for images."
+description: "Create or resume StoryVideo projects in two formats: 16:9 cinematic 2D-comic videos whose images are supplied through the Google Flow extension, or local vertical stick-man shorts generated with Z-Image Turbo."
 ---
 
 # StoryVideo from Title
 
-Turn a title into a finished video in the current StoryVideo repository. Use the current Codex model for story and visual-prompt writing; when model selection is available, preserve `gpt-5.6-sol` as the requested model.
+Create or resume a StoryVideo in this repository. Use the current Codex model for story and image-prompt writing. Preserve completed artifacts unless regeneration is explicitly requested.
 
-## Select a run mode
+## Choose the workflow
 
 Accept these modes:
 
-1. `prompts` — Run story generation through completed image prompts, then stop before Higgsfield image generation.
-2. `finish` — Start from an existing completed scene plan, generate missing images, and render the final video.
-3. `full` — Run the complete workflow from title through final video.
+1. `comic-prompts` (alias: `prompts`) — From a title, create narration, audio, alignment, scene plan, and 16:9 cinematic 2D-comic prompts. Stop so the user can generate images with the Google Flow extension.
+2. `comic-finish` (alias: `finish`) — Validate an existing comic project and its extension-generated images, then render the final 16:9 video locally.
+3. `stickman` — From a funny title or premise, create a complete vertical stick-man short, generate its images locally with Z-Image Turbo, and render it. The finished video must not exceed one minute.
+4. `facts-comic` (alias: `shorts`, `facts`) — From a "did you know"-style fact title, create a complete vertical short in a modern comic-illustration painting style, generate its images locally with Z-Image Turbo, and render it. The finished video must not exceed one minute.
 
-If the user does not specify a mode, ask them to choose `prompts`, `finish`, or `full`. Require a title for `prompts` and `full`. For `finish`, accept either the project name or its original title and resolve the existing project without creating a new one.
+If the user does not specify a mode, ask whether they want `comic-prompts`, `comic-finish`, `stickman`, or `facts-comic`. Require a title for `comic-prompts`, `stickman`, and `facts-comic`. For `comic-finish`, accept the project slug or original title and resolve the existing project.
 
-Run only the stages included by the selected mode:
+These are separate workflows. Never use 9:16 for the comic workflow, and never use 16:9 for the stick-man or facts-comic workflows.
 
-| Stage | `prompts` | `finish` | `full` |
-|---|---:|---:|---:|
-| Story script | yes | no | yes |
-| Local audio | yes | no | yes |
-| Local alignment | yes | no | yes |
-| Scene plan | yes | no | yes |
-| GPT-5.6 Sol image prompts | yes | validate only | yes |
-| Higgsfield images | no | yes | yes |
-| Local final render | no | yes | yes |
+## Shared project workflow
 
-## Inputs and project identity
-
-- Require only a story title. Infer a filesystem-safe, concise project slug and use `projects/<slug>`.
-- If that project exists, resume it. Do not overwrite completed artifacts unless the user explicitly requests regeneration.
-- Create the project directory before writing its first artifact.
-
-## Ordered workflow
-
-### 1. Write the story
-
-- Read `pipeline/masterPrompts/storyscript.txt` completely and apply it to the title.
-- Research factual claims when the topic needs verification. Prefer primary or authoritative sources.
-- Write only narration intended for speech to `projects/<slug>/story.txt`; do not put headings, citations, URLs, or fact-check notes in the narrated file.
-- If research notes are useful, keep them only in `projects/<slug>/research_notes.md`; never append them to `story.txt`.
-- Aim for a natural 3–4 minute spoken script and no more than 3,000 words unless the user requests a shorter result. Count the final narration words before saving. An output above 3,500 words is invalid under all circumstances; revise it down before continuing to audio generation.
-- If a non-empty `story.txt` already exists, preserve it and continue.
-
-### 2. Run the local preparation stages
-
-Run each missing stage in order with the repository virtual environment:
+- Create a concise filesystem-safe slug under `projects/<slug>`.
+- Resume existing non-empty checkpoints instead of overwriting them.
+- Write narration only to `story.txt`; keep sources or working notes in a separate file.
+- Run missing local preparation stages in order:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pipeline.run_stage projects\<slug> audio
@@ -56,50 +33,68 @@ Run each missing stage in order with the repository virtual environment:
 .\.venv\Scripts\python.exe -m pipeline.run_stage projects\<slug> scene-plan
 ```
 
-Treat these as checkpoints:
+The checkpoints are `audio/narration.wav`, `timestamps/timestamps.json`, and `scenes/scene_plan.json`.
 
-- `audio/narration.wav`
-- `timestamps/timestamps.json`
-- `scenes/scene_plan.json`
+Fill only blank `image_prompt` fields and preserve every other scene field and scene order. Write valid UTF-8 JSON atomically and verify every scene has a non-empty prompt.
 
-Skip a checkpoint that already exists and is non-empty. If a stage fails, report the failing stage and preserve earlier outputs.
+## Comic workflow: Google Flow extension, 16:9
 
-### 3. Write image prompts with GPT-5.6 Sol
+### `comic-prompts`
 
-- Read `pipeline/masterPrompts/sketch.txt` completely.
-- Load the full story and `scenes/scene_plan.json`.
-- Fill only missing or blank `image_prompt` fields. Preserve every other field and scene order.
-- Apply the prompt contract independently to each narration scene while maintaining recurring people, locations, era details, palette, and visual style across the full story.
-- Write valid UTF-8 JSON atomically after each completed group of prompts so interruption is resumable.
-- Validate that every scene has one non-empty prompt before image generation.
-- Do not call the Ollama-based `pipeline.generate_image_prompts` for this workflow; the current Codex GPT-5.6 Sol task is the prompt generator.
+1. Read `pipeline/masterPrompts/storyscript.txt` and write a factual, engaging narration. Research factual claims when needed and keep citations out of narration.
+2. Aim for a natural 3–4 minute video. The preferred ceiling is 3,000 words and the absolute ceiling is 3,500 words.
+3. Run audio, alignment, and scene planning.
+4. Read `pipeline/masterPrompts/sketch.txt` and write cinematic 2D comic-book prompts for every scene.
+5. Every image prompt must specify `borderless 16:9`, preserve character and period continuity, and contain no visible text or captions.
+6. Stop before image generation. Tell the user to load `scenes/scene_plan.json` in `extension/flow-image-batch-extension`, select 16:9 in Google Flow, and save results as `images/scene_<id padded to two digits>.png`.
 
-### 4. Generate images with Higgsfield
+Do not call Gemini, Higgsfield, or local ComfyUI in `comic-prompts`.
 
-- Use the installed Higgsfield plugin, not `pipeline.generate_images`.
-- Treat `images/scene_<scene_id padded to two digits>.png` as the completion checkpoint and skip existing non-empty files.
-- Use Higgsfield model `nano_banana_2` (Nano Banana 2), `aspect_ratio: "16:9"`, and `resolution: "1k"` for every scene.
-- Before the first paid submission, read the Higgsfield balance, estimate the total remaining Nano Banana 2 cost, and ask the user to approve the estimated spend. One approval covers that project's remaining images up to the stated estimate; ask again if the estimate increases.
-- Never choose free-trial unlimited usage on the user's behalf. If the plugin asks whether to use unlimited generations or credits, ask the user.
-- Submit independent prompts with the Higgsfield batch image tool in groups no larger than its declared limit. Preserve each scene ID as the batch index.
-- Wait for submitted jobs to become terminal. Retry only transient failures; report content-policy, credit, or permanent failures without an endless loop.
-- Download each completed image result into the matching project image path. Convert to RGB PNG when necessary and write atomically.
-- Confirm every expected scene image exists and is non-empty before rendering.
+### `comic-finish`
 
-### 5. Render locally
-
-Run:
+1. Require a completed scene plan and one non-empty image for every scene.
+2. Verify that each image is 16:9. Report missing or incorrectly shaped images instead of silently stretching them.
+3. Run the local renderer:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pipeline.run_stage projects\<slug> render
 ```
 
-Verify `projects/<slug>/final/<slug>.mp4` exists and is non-empty, then return its absolute clickable path.
+4. Verify `projects/<slug>/final/<slug>.mp4` exists and is non-empty.
+
+## Stick-man workflow: local Z-Image Turbo, 9:16
+
+Use this for funny office stories, knock-knock jokes, and other short visual comedy.
+
+1. Write a compact narration designed to finish in at most 60 seconds. Prefer about 90–130 words; never proceed if the generated narration audio exceeds 60 seconds. Shorten and regenerate it when necessary.
+2. Run audio, alignment, and scene planning.
+3. Write direct Z-Image-Turbo-friendly prompts with one visual joke or action per scene. Maintain the same stick-man designs and accent colors throughout.
+4. Every prompt must specify minimalist stick-man illustration, bold black lines, simple expressive faces, uncluttered backgrounds, no readable text, and vertical 9:16 composition. The comic prompt template's prohibition on stick figures does not apply in this mode.
+5. Generate images only through local ComfyUI using `pipeline/comfy_workflow_api/image_z_image_turbo.json`, `z_image_turbo_bf16.safetensors`, 768×1344 output, 8 steps, CFG 1.0, `res_multistep`, and the `simple` scheduler.
+6. Use `images/scene_<id padded to two digits>.png` as resumable checkpoints and skip existing non-empty images.
+7. Confirm all expected images are valid non-empty 768×1344 PNGs, then render locally.
+8. Verify the final MP4 exists, is non-empty, is 9:16, and does not exceed 60 seconds.
+
+Do not use the Google Flow extension, Gemini, or Higgsfield in `stickman` mode.
+
+## Facts-comic workflow: local Z-Image Turbo, 9:16
+
+Use this for "did you know"-style fact and trivia shorts (science, history, nature, space, and similar topics).
+
+1. Write a compact, hook-first narration designed to finish in at most 60 seconds. Open with "Did you know..." or an equally strong hook, then 2-4 escalating facts and a punchy closer. Prefer about 90-160 words; never proceed if the generated narration audio exceeds 60 seconds. Shorten and regenerate it when necessary.
+2. Run audio, alignment, and scene planning.
+3. Write each scene's `image_prompt` by following `pipeline/masterPrompts/facts_comic_9x16.txt`. Depict the concrete real-world moment or object each narration sentence describes rather than diagrams, charts, or symbolic imagery. Reuse the same figure design and clothing for any recurring human subject across scenes.
+4. Every prompt must begin with "Vertical 9:16 modern comic-illustration digital painting, [shot type]..." and end with the fixed style suffix from the master prompt file. Never name a style to avoid (e.g. "anime", "Ghibli", "watercolor") anywhere in the prompt text itself — this workflow's negative conditioning is disabled at generation time, so naming a style at all can bias the image toward it.
+5. Generate images only through local ComfyUI using `pipeline/comfy_workflow_api/image_z_image_turbo.json`, `z_image_turbo_bf16.safetensors`, 768x1344 output, 8 steps, CFG 1.0, `res_multistep`, and the `simple` scheduler.
+6. Use `images/scene_<id padded to two digits>.png` as resumable checkpoints and skip existing non-empty images.
+7. Confirm all expected images are valid non-empty 768x1344 PNGs, then render locally.
+8. Verify the final MP4 exists, is non-empty, is 9:16, and does not exceed 60 seconds.
+
+Do not use the Google Flow extension, Gemini, Higgsfield, or the stick-man style in `facts-comic` mode.
 
 ## Safety and resumability
 
-- Title-only invocation authorizes local project creation and local pipeline execution. It does not pre-authorize paid Higgsfield generations.
-- Never expose API keys, tokens, or plugin credentials.
-- Preserve existing story, audio, timestamps, scene plans, images, and final videos unless regeneration is explicit.
-- Do not modify global `config.json` merely to run this workflow.
-- If the final video already exists and all checkpoints are complete, report it instead of rebuilding it.
+- Title-only invocation authorizes project-local files and local pipeline execution, including ComfyUI for `stickman` mode.
+- Do not expose credentials or modify unrelated configuration.
+- If a stage fails, preserve completed checkpoints and report the failing stage.
+- If a final video already satisfies the selected workflow, return it instead of rebuilding it.

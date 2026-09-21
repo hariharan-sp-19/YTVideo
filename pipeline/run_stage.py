@@ -22,6 +22,10 @@ def _stage_runner(stage: str) -> Callable[[StoryProject], object]:
         from pipeline.create_scene_plan import create_scene_plan
 
         return create_scene_plan
+    if stage == "images":
+        from pipeline.generate_images import generate_images
+
+        return generate_images
     if stage == "render":
         from pipeline.render_video import render_video
 
@@ -44,7 +48,7 @@ def main() -> None:
     parser.add_argument("project", help="Project directory, such as projects\\alcatraz")
     parser.add_argument(
         "stage",
-        choices=("audio", "align", "scene-plan", "render"),
+        choices=("audio", "align", "scene-plan", "images", "render"),
     )
     args = parser.parse_args()
     run_stage(args.project, args.stage)

@@ -5,10 +5,10 @@
     "model": "microsoft/VibeVoice-Realtime-0.5B"
   },
   "images": {
-    "engine": "gemini",
+    "engine": "comfyui",
     "workflow": "image_z_image_turbo.json",
-    "width": 1344,
-    "height": 768,
+    "width": 1280,
+    "height": 720,
     "steps": 8,
     "cfg": 1.0,
     "sampler": "res_multistep",
@@ -29,21 +29,13 @@
     "url": "http://127.0.0.1:8188",
     "output_dir": "D:\\Projects\\ComfyUI\\output"
   },
-  "image_prompt_generation": {
-    "master_prompt": "sketch.txt",
-    "model": "gemma4:12b",
-    "think": true,
-    "num_predict": 2048,
-    "num_ctx": 8192
-  },
-  "visual_style": {
-    "style": "cinematic hand-drawn historical story illustration",
-    "composition": "cinematic widescreen composition, strong foreground and background separation",
-    "lighting": "dramatic cinematic lighting",
-    "negative_prompt": "blurry, low quality, malformed anatomy, text, watermark, logo, duplicated subjects"
-  },
   "alignment": {
     "model": "small",
     "batch_size": 8
+  },
+  "music": {
+    "enabled": false,
+    "track": "",
+    "volume_db": -22
   }
 }

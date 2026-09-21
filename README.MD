@@ -2,32 +2,52 @@
 
 YTVideo turns a written story into a narrated, illustrated MP4 video. It uses
 local AI tools to generate narration, align speech to timestamps, plan visual
-scenes, generate an image for each scene, and render the result with FFmpeg.
+scenes, generate an image for each scene, and render the result with FFmpeg,
+optionally mixing in background music and burning in dynamic word-by-word
+captions on vertical videos.
 
 The pipeline uses:
 
 - VibeVoice or Qwen3-TTS for narration
 - WhisperX for speech alignment
-- Ollama for writing image prompts
+- An LLM agent (Claude or Codex, via the `storyvideo-from-title` skill) for
+  writing narration and image prompts directly into project files
 - ComfyUI for image generation
-- FFmpeg for final video rendering
+- FFmpeg for final video rendering, music mixing, and caption burn-in
 
 ## How it works
 
-The pipeline has six stages:
+The pipeline has five automated stages, run through `main.py` or
+`pipeline/run_stage.py`:
 
-1. `generate_audio` reads `story.txt` and creates `audio/narration.wav`.
-2. `align_audio` aligns the narration and creates
+1. `audio` (`generate_audio`) reads `story.txt` and creates
+   `audio/narration.wav`.
+2. `align` (`align_audio`) aligns the narration and creates
    `timestamps/timestamps.json`.
-3. `create_scene_plan` converts aligned speech segments into
-   `scenes/scene_plan.json`.
-4. `generate_image_prompts` asks Ollama for one visual prompt per scene.
-5. `generate_images` sends those prompts to ComfyUI and saves numbered PNGs.
-6. `render_video` displays each image at its narration timestamp and creates
-   `final/<project-name>.mp4`.
+3. `scene-plan` (`create_scene_plan`) converts aligned speech segments into
+   `scenes/scene_plan.json`, with each scene's `image_prompt` left blank.
+4. `images` (`generate_images`) sends the scene prompts to ComfyUI and saves
+   numbered PNGs.
+5. `render` (`render_video`) displays each image at its narration timestamp,
+   optionally mixes in background music, burns in dynamic captions for
+   vertical (9:16) videos, and creates `final/<project-name>.mp4`.
+
+Between stages 3 and 4, an agent (Claude Code or Codex, via the
+`storyvideo-from-title` skill in `.agents/skills/`) writes `story.txt` and
+fills in every scene's `image_prompt` directly — there is no separate
+LLM-calling pipeline stage for this anymore. See
+[Writing narration and image prompts](#writing-narration-and-image-prompts)
+below.
 
 Every stage saves its result, so you can inspect or edit intermediate files and
 resume without regenerating the entire project.
+
+The project supports two primary production workflows:
+
+- **2D comic:** title to prompts, generate images locally with Z-Image Turbo
+  (or with the Google Flow extension) at 16:9, then render locally.
+- **Facts / stick-man short:** title to a video under one minute, generating
+  images locally with Z-Image Turbo at 768x1344 (9:16).
 
 ## Prerequisites
 
@@ -38,8 +58,7 @@ Install:
 
 - Python 3.10 or 3.11
 - Git
-- FFmpeg, including `ffmpeg` and `ffprobe` on `PATH`
-- Ollama
+- FFmpeg (built with `libass`), including `ffmpeg` and `ffprobe` on `PATH`
 - ComfyUI with an SDXL-compatible checkpoint
 - VibeVoice or Qwen3-TTS
 - Current NVIDIA drivers and CUDA-compatible PyTorch for GPU acceleration
@@ -50,7 +69,6 @@ Verify the command-line tools:
 python --version
 ffmpeg -version
 ffprobe -version
-ollama --version
 ```
 
 ## Install the main Python environment
@@ -81,19 +99,29 @@ python -c "import whisperx, requests; print('Core dependencies available')"
 
 The first alignment run may download Whisper and language-alignment models.
 
-## Set up Ollama
+## Writing narration and image prompts
 
-Start Ollama and install the model named in `config.json`. The current setting
-uses:
+There is no automated LLM stage for narration or image prompts. Instead, an
+agent (Claude Code or Codex/ChatGPT) writes them directly by following the
+`storyvideo-from-title` skill in `.agents/skills/storyvideo-from-title/`:
 
-```powershell
-ollama pull gemma4:12b
-ollama serve
-```
+- `SKILL.md` describes each production mode (`comic-prompts`, `comic-finish`,
+  `stickman`, `facts-comic`), including narration length, hook requirements,
+  and the master prompt file to follow for image style.
+- `agents/openai.yaml` and `agents/claude.yaml` register the same skill for
+  Codex/ChatGPT and Claude Code respectively — both point at the same
+  `SKILL.md`, so the workflow is identical regardless of which agent runs it.
 
-If that name refers to a custom local model, create or install it first, or set
-`image_prompt_generation.model` to a model shown by `ollama list`. The default
-API endpoint is `http://localhost:11434/api/chat`.
+To run it yourself in an agent session, ask it to use the
+`storyvideo-from-title` skill with a title and a mode (or let it ask which
+mode to use). It writes `story.txt`, runs the `audio`, `align`, and
+`scene-plan` stages, then fills in every scene's `image_prompt` in
+`scenes/scene_plan.json` before handing off to `images` and `render`.
+
+The master prompt files under `pipeline/masterPrompts/` (`sketch.txt` for the
+16:9 comic style, `facts_comic_9x16.txt` for the 9:16 painterly style,
+`storyscript.txt` for narration structure) are style references for the agent
+to read, not inputs to an API call.
 
 ## Set up ComfyUI
 
@@ -110,7 +138,7 @@ If ComfyUI is installed elsewhere, update `comfyui.output_dir` in `config.json`.
 The pipeline validates the Z-Image graph by node types and connections rather
 than relying on numeric node IDs.
 
-## Optional Gemini image generation
+## Legacy optional Gemini image generation
 
 Set `images.engine` in `config.json` to `"gemini"` to generate scene images
 with the Gemini API instead of local ComfyUI. The API key is read only from the
@@ -232,13 +260,63 @@ need their own config files. Its main sections are:
 
 - `tts`: narration engine, model, and voice
 - `alignment`: WhisperX model and batch size
-- `image_prompt_generation`: Ollama model and master prompt
-- `visual_style`: visual guidance and negative prompt
 - `images`: Z-Image workflow, dimensions, and sampling options
 - `comfyui`: API endpoint and output directory
+- `music`: optional background music mixing for `render_video`
 
 Workflow names are resolved from `pipeline/comfy_workflow_api`. Master-prompt
-names are resolved from `pipeline/masterPrompts`.
+names are resolved from `pipeline/masterPrompts` (used as agent style
+references, see
+[Writing narration and image prompts](#writing-narration-and-image-prompts)).
+
+Switching between a 9:16 short and a 16:9 long-form video only changes
+`images.width` and `images.height` (768x1344 vs. 1280x720) — everything else,
+including captions, adapts automatically based on the generated image's
+aspect ratio. Every scene is a static image held for its narration duration
+(no pan/zoom).
+
+### Background music
+
+```json
+"music": {
+  "enabled": false,
+  "track": "",
+  "volume_db": -22
+}
+```
+
+Disabled by default because no royalty-free tracks ship with this repo. To
+enable it, set `enabled` to `true` and point `track` at an audio file (an
+absolute path, or one relative to the project folder, e.g.
+`"assets/music/theme.mp3"` for a per-project track shared across all
+projects). `render_video` loops that track under the narration at
+`volume_db` (in dB, so a more negative number is quieter) and stops it exactly
+when the narration ends — narration volume is left untouched. Source your own
+licensed or royalty-free music; this repo does not include any.
+
+### Dynamic captions
+
+Vertical (9:16) videos automatically get white, bold, word-by-word captions
+burned in from the WhisperX word timestamps — no configuration needed. This is
+handled by `pipeline/generate_captions.py` and applied inside `render_video`
+whenever the rendered image is taller than it is wide. 16:9 long-form videos
+are left caption-free.
+
+### Optional: baked highlight text (stick-man style)
+
+For the stick-figure "baked text" style, a short 1-3 word `highlight_text`
+phrase can be written by hand into a scene's entry in `scene_plan.json`,
+alongside its `image_prompt`. `pipeline/bake_text.py` composites that phrase
+in bold caps near the bottom of the scene's image:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from pipeline.project import StoryProject; from pipeline.bake_text import bake_highlight_text; bake_highlight_text(StoryProject(r'projects\my_story'))"
+```
+
+This is not a pipeline stage — run it by hand after `images` and before
+`render`, only for projects using this style. It requires Impact
+(`C:\Windows\Fonts\impact.ttf`) and preserves each untouched AI-generated
+image under `images_raw/` before compositing, so it is always safe to rerun.
 
 ## Create a project
 
@@ -267,31 +345,31 @@ projects/my_story/
 
 ## Choose which stages to run
 
-Stage calls are controlled in `main.py`. Currently, stages 1–5 are commented
-out and only `render_video(project)` runs. This is useful when all intermediate
-assets already exist.
+`main.py` takes the stages to run as a command-line flag instead of commented
+Python calls. The five stages, in order, are: `audio`, `align`, `scene-plan`,
+`images`, `render`.
 
-For a new project, enable all six calls:
+For a brand new project (after `story.txt` exists but before an agent has
+filled in image prompts, run only through `scene-plan`, let the agent write
+prompts, then run the rest):
 
-```python
-generate_audio(project)
-align_audio(project)
-create_scene_plan(project)
-generate_image_prompts(project)
-generate_images(project)
-render_video(project)
+```powershell
+python main.py ".\projects\my_story" --stages audio,align,scene-plan
+# ... agent fills in scenes/scene_plan.json's image_prompt fields here ...
+python main.py ".\projects\my_story" --stages images,render
 ```
 
-To resume after editing `scene_plan.json`, enable only:
+Omitting `--stages` runs every stage in order. `--from-stage images` runs
+`images` and everything after it — handy for resuming after images finish
+generating. Rerunning `create_scene_plan` replaces existing image prompts.
+Image generation skips existing scene images while `images.overwrite` is
+false; set it to true only when every selected scene should be regenerated.
 
-```python
-generate_images(project)
-render_video(project)
+To run exactly one stage instead, use `pipeline/run_stage.py`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pipeline.run_stage projects\my_story render
 ```
-
-Rerunning `create_scene_plan` replaces existing image prompts. Image generation
-skips existing scene images while `images.overwrite` is false; set it to true
-only when every selected scene should be regenerated.
 
 ## Run a project
 
@@ -303,10 +381,11 @@ enabled stages, and run:
 python main.py ".\projects\my_story"
 ```
 
-For an existing project:
+For an existing project, to only re-render after changing images or
+`scene_plan.json`:
 
 ```powershell
-python main.py ".\projects\apollo11"
+python main.py ".\projects\apollo11" --stages render
 ```
 
 The result is saved as
@@ -317,7 +396,8 @@ The result is saved as
 - Edit `timestamps/timestamps.json` when speech boundaries are wrong.
 - Edit narration, timing, or prompts in `scenes/scene_plan.json`.
 - Replace a poor image with the corresponding `images/scene_NN.png`.
-- Run only `render_video(project)` after timing or image changes.
+- Run only `python main.py <project> --stages render` after timing or image
+  changes.
 
 Image numbers must match their `scene_id`. Rendering fails for missing images or
 invalid and out-of-order timestamps instead of silently producing a shifted
@@ -340,13 +420,11 @@ Start ComfyUI, verify `comfyui.url`, and open
 Ensure `comfyui.output_dir` points to the exact ComfyUI output directory. The
 pipeline copies the API's returned file into the project's `images` directory.
 
-### Ollama requests fail
+### Captions are missing
 
-Confirm Ollama is running and the configured model appears in:
-
-```powershell
-ollama list
-```
+Confirm `ffmpeg -version` lists `--enable-libass`. Missing captions on a
+vertical video usually means the rendered image was accidentally wider than
+tall (check `images.width`/`images.height`).
 
 ### CUDA runs out of memory
 

@@ -39,23 +39,46 @@ function generatedImages() {
 }
 
 function generateButton() {
-  const labelled = document.querySelector(
-    'flow-generate-icon-button button[aria-label="Start generation"], ' +
-    'button[aria-label="Start generation"]'
-  );
-  if (labelled && labelled.textContent.trim().includes('Create')) return labelled;
+  const editor = promptEditorWithExpectedPlaceholder();
+  if (!editor) return null;
 
-  return [...document.querySelectorAll('button')].find((button) =>
-    [...button.querySelectorAll('mat-icon, i')]
-      .some((icon) => icon.textContent.trim() === 'arrow_forward') &&
-    [...button.querySelectorAll('span')]
-      .some((span) => span.textContent.trim() === 'Create')
-  );
+  const composer = editor.closest(
+    'form, flow-prompt-input, flow-prompt-editor, [class*="prompt"], [class*="composer"]'
+  ) || editor.parentElement?.parentElement?.parentElement || document;
+  const buttons = [...composer.querySelectorAll('button')];
+
+  return buttons.find((button) => {
+    const accessibleName = [
+      button.getAttribute('aria-label'),
+      button.getAttribute('title'),
+      button.textContent
+    ].filter(Boolean).join(' ').trim().toLowerCase();
+    const icons = [...button.querySelectorAll('mat-icon, i, [class*="icon"]')]
+      .map((icon) => icon.textContent.trim().toLowerCase());
+    const isSubmit =
+      /start generation|generate|submit|send/.test(accessibleName) ||
+      accessibleName === 'create' &&
+        icons.some((icon) => ['arrow_forward', 'arrow_upward', 'send'].includes(icon));
+    const isMenu =
+      button.getAttribute('aria-haspopup') === 'dialog' ||
+      icons.some((icon) => ['add', 'add_2'].includes(icon));
+    return isSubmit && !isMenu;
+  }) || [...document.querySelectorAll('button')].find((button) => {
+    const label = (button.getAttribute('aria-label') || '').trim().toLowerCase();
+    return ['start generation', 'generate', 'submit prompt', 'send prompt'].includes(label);
+  }) || null;
 }
 
 function enabledGenerateButton() {
   const button = generateButton();
-  if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return null;
+  if (
+    !button ||
+    button.disabled ||
+    button.getAttribute('aria-disabled') === 'true' ||
+    getComputedStyle(button).pointerEvents === 'none'
+  ) return null;
+  const rect = button.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
   return button;
 }
 

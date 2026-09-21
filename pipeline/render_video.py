@@ -1,6 +1,9 @@
 import json
 import math
 import subprocess
+from pathlib import Path
+
+from pipeline.generate_captions import generate_captions
 
 
 OUTPUT_FPS = 30
@@ -97,9 +100,22 @@ def render_video(project):
     for item in timeline:
         print(
             f"Scene {item['scene_id']:02d}: "
-            f"{item['start']:.3f} → "
+            f"{item['start']:.3f} -> "
             f"{item['end']:.3f}"
         )
+
+    first_image = (
+        project.images_dir
+        / f"scene_{timeline[0]['scene_id']:02d}.png"
+    )
+    width, height = get_image_dimensions(first_image)
+    is_vertical = height > width
+
+    captions_path = None
+    if is_vertical:
+        captions_path = generate_captions(project, width, height)
+        if captions_path is not None:
+            print(f"\nCaptions: {captions_path}")
 
     command = [
         "ffmpeg",
@@ -110,10 +126,38 @@ def render_video(project):
         "-i", str(concat_file),
 
         "-i", str(project.narration),
+    ]
 
-        "-vf",
-        f"fps={OUTPUT_FPS},format=yuv420p",
+    music_path = _resolve_music_path(project)
 
+    if music_path is not None:
+        volume_db = float(project.get_config("music", "volume_db", -22))
+        command += ["-stream_loop", "-1", "-i", str(music_path)]
+
+        video_filter = f"[0:v]fps={OUTPUT_FPS},format=yuv420p"
+        if captions_path is not None:
+            video_filter += f",ass={_escape_ffmpeg_path(captions_path)}"
+        video_filter += "[vout]"
+
+        audio_filter = (
+            f"[2:a]volume={volume_db}dB[music];"
+            "[1:a][music]amix=inputs=2:duration=first:"
+            "dropout_transition=2:normalize=0[aout]"
+        )
+
+        command += [
+            "-filter_complex", video_filter + ";" + audio_filter,
+            "-map", "[vout]",
+            "-map", "[aout]",
+        ]
+        print(f"\nMusic: {music_path} ({volume_db} dB)")
+    else:
+        video_filter = f"fps={OUTPUT_FPS},format=yuv420p"
+        if captions_path is not None:
+            video_filter += f",ass={_escape_ffmpeg_path(captions_path)}"
+        command += ["-vf", video_filter]
+
+    command += [
         "-c:v",
         "libx264",
 
@@ -146,6 +190,20 @@ def render_video(project):
     )
 
     return project.final_video
+
+
+def _resolve_music_path(project):
+    if not bool(project.get_config("music", "enabled", False)):
+        return None
+    track = project.get_config("music", "track", "")
+    if not track:
+        return None
+    path = Path(track)
+    if not path.is_absolute():
+        path = project.root / path
+    if not path.is_file():
+        raise FileNotFoundError(f"Configured music track not found: {path}")
+    return path
 
 
 def build_timeline(
@@ -205,6 +263,39 @@ def build_timeline(
         })
 
     return timeline
+
+
+def get_image_dimensions(image_path):
+    command = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "csv=p=0",
+        str(image_path),
+    ]
+
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    width, height = result.stdout.strip().split(",")
+    return int(width), int(height)
+
+
+def _escape_ffmpeg_path(path):
+    # ffmpeg filter arguments treat ':' and '\' specially, so on Windows a
+    # path like "D:\a\b.ass" must become "D\:/a/b.ass" for the ass filter.
+    posix_path = str(path).replace("\\", "/")
+    escaped = posix_path.replace(":", "\\:")
+    return f"'{escaped}'"
 
 
 def get_audio_duration(project):

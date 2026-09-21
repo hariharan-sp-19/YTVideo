@@ -340,7 +340,7 @@ def generate_scene(
 
     start = scene.get("start", "?")
     end = scene.get("end", "?")
-    print(f"\nScene {scene_id:02d} ({start} → {end})")
+    print(f"\nScene {scene_id:02d} ({start} -> {end})")
 
     prompt_id = queue_prompt(session, settings["comfy_url"], workflow)
     result = wait_for_completion(
