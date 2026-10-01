@@ -72,29 +72,18 @@ class WorkflowGraph:
             )
         return node_id, upstream
 
-    def resolve(self) -> dict[str, tuple[str, dict[str, Any]]]:
+    def resolve(self) -> dict[str, Any]:
+        """Resolve the graph, auto-detecting a Z-Image Turbo or SDXL layout.
+
+        Z-Image Turbo workflows zero out their negative conditioning
+        (``ConditioningZeroOut``); SDXL workflows feed the sampler an actual
+        negative ``CLIPTextEncode`` prompt. That difference is used to tell
+        the two supported layouts apart.
+        """
         sampler_id, sampler = self.one("KSampler")
         positive = self.connected_node(sampler, "positive", "CLIPTextEncode")
-        negative = self.connected_node(
-            sampler, "negative", "ConditioningZeroOut"
-        )
-        latent = self.connected_node(
-            sampler, "latent_image", "EmptySD3LatentImage"
-        )
-        sampling_model = self.connected_node(
-            sampler, "model", "ModelSamplingAuraFlow"
-        )
-        diffusion_model = self.connected_node(
-            sampling_model[1], "model", "UNETLoader"
-        )
-        if diffusion_model[1].get("inputs", {}).get("unet_name") != (
-            "z_image_turbo_bf16.safetensors"
-        ):
-            raise WorkflowError(
-                "UNETLoader must use z_image_turbo_bf16.safetensors"
-            )
-        self.one("CLIPLoader")
-        self.one("VAELoader")
+        negative_id, negative_node = self.connected_node(sampler, "negative")
+        latent_id, latent_node = self.connected_node(sampler, "latent_image")
         save = self.one("SaveImage")
 
         # Confirm that the save node ultimately receives this sampler's output.
@@ -109,13 +98,49 @@ class WorkflowGraph:
                 "SaveImage is not connected to the selected KSampler"
             )
 
+        negative_type = negative_node.get("class_type")
+        if negative_type == "ConditioningZeroOut":
+            engine = "z_image_turbo"
+            if latent_node.get("class_type") != "EmptySD3LatentImage":
+                raise WorkflowError(
+                    "Z-Image Turbo workflow requires an EmptySD3LatentImage node"
+                )
+            sampling_model = self.connected_node(
+                sampler, "model", "ModelSamplingAuraFlow"
+            )
+            diffusion_model = self.connected_node(
+                sampling_model[1], "model", "UNETLoader"
+            )
+            model_name = diffusion_model[1].get("inputs", {}).get("unet_name")
+            if model_name != "z_image_turbo_bf16.safetensors":
+                raise WorkflowError(
+                    "UNETLoader must use z_image_turbo_bf16.safetensors"
+                )
+            self.one("CLIPLoader")
+            self.one("VAELoader")
+        elif negative_type == "CLIPTextEncode":
+            engine = "sdxl"
+            if latent_node.get("class_type") != "EmptyLatentImage":
+                raise WorkflowError(
+                    "SDXL workflow requires an EmptyLatentImage node"
+                )
+            checkpoints = self.nodes_of_type("CheckpointLoaderSimple")
+            if not checkpoints:
+                raise WorkflowError(
+                    "SDXL workflow requires a CheckpointLoaderSimple node"
+                )
+            model_name = checkpoints[0][1].get("inputs", {}).get("ckpt_name")
+        else:
+            raise WorkflowError(
+                f"Unsupported negative-conditioning node type: {negative_type!r}"
+            )
+
         return {
+            "engine": engine,
+            "model_name": model_name or "unknown",
             "sampler": (sampler_id, sampler),
             "positive": positive,
-            "negative": negative,
-            "latent": latent,
-            "model": sampling_model,
-            "diffusion_model": diffusion_model,
+            "latent": (latent_id, latent_node),
             "save": save,
             "decode": (save_source_id, save_source),
         }
@@ -150,13 +175,38 @@ def _workflow_path(project: Any) -> Path:
     return path.resolve()
 
 
-def _runtime_settings(project: Any) -> dict[str, Any]:
-    """Build all runtime settings without coupling them to a workflow file."""
+# Fallback values used only when the project config doesn't set them,
+# tuned per detected workflow graph (Z-Image Turbo vs. SDXL sample well
+# differently, so one set of defaults doesn't fit both).
+GRAPH_DEFAULTS: dict[str, dict[str, Any]] = {
+    "z_image_turbo": {
+        "width": 1344,
+        "height": 768,
+        "steps": 8,
+        "cfg": 1.0,
+        "sampler": "res_multistep",
+        "scheduler": "simple",
+    },
+    "sdxl": {
+        "width": 1216,
+        "height": 704,
+        "steps": 30,
+        "cfg": 6.0,
+        "sampler": "dpmpp_2m",
+        "scheduler": "karras",
+    },
+}
+
+
+def _runtime_settings(project: Any, graph_engine: str) -> dict[str, Any]:
+    """Build all runtime settings, using defaults that fit the detected graph."""
     output_dir = Path(
         _config(project, "comfyui", "output_dir", str(DEFAULT_COMFY_OUTPUT_DIR))
     ).expanduser()
     if not output_dir.is_absolute():
         output_dir = project.root / output_dir
+
+    defaults = GRAPH_DEFAULTS[graph_engine]
 
     return {
         "comfy_url": str(
@@ -166,12 +216,12 @@ def _runtime_settings(project: Any) -> dict[str, Any]:
         "trigger_word": str(
             _config(project, "visual_style", "trigger_word", "")
         ).strip(),
-        "width": int(_config(project, "images", "width", 1344)),
-        "height": int(_config(project, "images", "height", 768)),
-        "steps": int(_config(project, "images", "steps", 8)),
-        "cfg": float(_config(project, "images", "cfg", 1.0)),
-        "sampler_name": _config(project, "images", "sampler", "res_multistep"),
-        "scheduler": _config(project, "images", "scheduler", "simple"),
+        "width": int(_config(project, "images", "width", defaults["width"])),
+        "height": int(_config(project, "images", "height", defaults["height"])),
+        "steps": int(_config(project, "images", "steps", defaults["steps"])),
+        "cfg": float(_config(project, "images", "cfg", defaults["cfg"])),
+        "sampler_name": _config(project, "images", "sampler", defaults["sampler"]),
+        "scheduler": _config(project, "images", "scheduler", defaults["scheduler"]),
         "denoise": float(_config(project, "images", "denoise", 1.0)),
         "timeout_seconds": int(
             _config(project, "images", "generation_timeout_seconds", 600)
@@ -201,14 +251,9 @@ def check_comfyui(session: requests.Session, comfy_url: str) -> None:
 def generate_images(project: Any) -> None:
     """Generate one image for every scene in ``project.scene_plan``."""
     engine = str(_config(project, "images", "engine", "comfyui")).strip().lower()
-    if engine == "gemini":
-        from pipeline.generate_images_gemini import generate_images_gemini
-
-        generate_images_gemini(project)
-        return
     if engine != "comfyui":
         raise ValueError(
-            f"Unsupported images.engine {engine!r}; expected 'comfyui' or 'gemini'"
+            f"Unsupported images.engine {engine!r}; expected 'comfyui'"
         )
 
     if not project.scene_plan.exists():
@@ -219,6 +264,7 @@ def generate_images(project: Any) -> None:
     workflow_path = _workflow_path(project)
     base_workflow = _load_json(workflow_path)
     nodes = WorkflowGraph(base_workflow).resolve()
+    graph_engine = nodes["engine"]
     scene_data = _load_json(project.scene_plan)
     scenes = scene_data.get("scenes")
     if not isinstance(scenes, list) or not scenes:
@@ -226,7 +272,7 @@ def generate_images(project: Any) -> None:
 
     project.images_dir.mkdir(parents=True, exist_ok=True)
 
-    settings = _runtime_settings(project)
+    settings = _runtime_settings(project, graph_engine)
     _validate_settings(settings)
 
     session = _build_session()
@@ -236,7 +282,8 @@ def generate_images(project: Any) -> None:
     print(f"Workflow: {workflow_path.name}")
     print(f"ComfyUI: {settings['comfy_url']}")
     print(f"Size   : {settings['width']}x{settings['height']}")
-    print("Model  : z_image_turbo_bf16.safetensors")
+    print(f"Engine : {graph_engine}")
+    print(f"Model  : {nodes['model_name']}")
 
     for scene in scenes:
         destination = project.images_dir / f"scene_{int(scene['scene_id']):02d}.png"

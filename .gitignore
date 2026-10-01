@@ -9,3 +9,13 @@ __pycache__/
 # Local logs and editor/agent config
 *.log
 /.claude/
+
+# YouTube upload credentials (never commit these)
+/youtube_client_secret.json
+/youtube_token.json
+
+
+# Nightly upload/schedule manifests
+/schedules/
+# Vendored local tool dependencies
+/.tools/

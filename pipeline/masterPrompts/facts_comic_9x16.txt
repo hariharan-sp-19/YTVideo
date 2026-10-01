@@ -40,6 +40,10 @@ Prefer showing the fact happening or existing in the physical world over any sym
 
 Put the primary subject and its state or action near the beginning of the prompt.
 
+## REAL LIVING PEOPLE
+
+If the narration names a specific, identifiable living person, do not depict them by realistic likeness. Represent them as a generic, unnamed figure appropriate to their role instead of attempting to render their actual face. This restriction does not apply to deceased historical figures.
+
 ## RECURRING SUBJECT
 
 If a human figure appears in more than one scene within the same video, keep their clothing, build, and silhouette consistent across every scene they appear in.

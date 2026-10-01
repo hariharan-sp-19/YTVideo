@@ -46,7 +46,7 @@ The project supports two primary production workflows:
 
 - **2D comic:** title to prompts, generate images locally with Z-Image Turbo
   (or with the Google Flow extension) at 16:9, then render locally.
-- **Facts / stick-man short:** title to a video under one minute, generating
+- **Facts short:** title to a video under one minute, generating
   images locally with Z-Image Turbo at 768x1344 (9:16).
 
 ## Prerequisites
@@ -106,11 +106,14 @@ agent (Claude Code or Codex/ChatGPT) writes them directly by following the
 `storyvideo-from-title` skill in `.agents/skills/storyvideo-from-title/`:
 
 - `SKILL.md` describes each production mode (`comic-prompts`, `comic-finish`,
-  `stickman`, `facts-comic`), including narration length, hook requirements,
-  and the master prompt file to follow for image style.
-- `agents/openai.yaml` and `agents/claude.yaml` register the same skill for
-  Codex/ChatGPT and Claude Code respectively — both point at the same
-  `SKILL.md`, so the workflow is identical regardless of which agent runs it.
+  `facts-comic`), including narration length,
+  hook requirements, and the master prompt file to follow for image style.
+- `agents/openai.yaml` and `agents/claude.yaml` describe the same skill for
+  Codex/ChatGPT-style agent runtimes that auto-discover `.agents/skills/` —
+  both point at the same `SKILL.md`. Claude Code itself does not read this
+  directory; in a Claude Code session, use the `/video-*` slash commands
+  below instead, or just describe what you want in plain language and the
+  agent will read `SKILL.md` from the repo.
 
 To run it yourself in an agent session, ask it to use the
 `storyvideo-from-title` skill with a title and a mode (or let it ask which
@@ -118,10 +121,22 @@ mode to use). It writes `story.txt`, runs the `audio`, `align`, and
 `scene-plan` stages, then fills in every scene's `image_prompt` in
 `scenes/scene_plan.json` before handing off to `images` and `render`.
 
-The master prompt files under `pipeline/masterPrompts/` (`sketch.txt` for the
-16:9 comic style, `facts_comic_9x16.txt` for the 9:16 painterly style,
-`storyscript.txt` for narration structure) are style references for the agent
-to read, not inputs to an API call.
+### Claude Code slash commands
+
+`.claude/commands/` has one command per production mode, each a thin wrapper
+that points Claude Code at the right `SKILL.md` mode with your argument as
+the title/topic:
+
+- `/video-comic <title>` — 16:9 comic-style (`comic-prompts` mode)
+- `/video-facts <topic>` — 9:16 "did you know" fact short
+- `/video-resume <slug>` — continue a project that stalled partway through
+- `/video-upload <slug|all>` — upload finished videos via `pipeline/upload_youtube.py`
+  (dry-run first, defaults to private, never runs without confirming with you)
+
+The master prompt files under `pipeline/masterPrompts/` (`comic_painterly_16x9.txt`
+for the 16:9 comic style, `facts_comic_9x16.txt` for the 9:16 painterly style,
+and `storyscript.txt` for narration structure) are style references for the agent to read, not
+inputs to an API call.
 
 ## Set up ComfyUI
 
@@ -137,25 +152,6 @@ Install and start ComfyUI separately. Image generation uses Z-Image-Turbo only:
 If ComfyUI is installed elsewhere, update `comfyui.output_dir` in `config.json`.
 The pipeline validates the Z-Image graph by node types and connections rather
 than relying on numeric node IDs.
-
-## Legacy optional Gemini image generation
-
-Set `images.engine` in `config.json` to `"gemini"` to generate scene images
-with the Gemini API instead of local ComfyUI. The API key is read only from the
-environment:
-
-```powershell
-$env:GEMINI_API_KEY = "your-api-key"
-.\.venv\Scripts\python.exe -c "from pipeline.project import StoryProject; from pipeline.generate_images import generate_images; generate_images(StoryProject(r'projects\meditation'))"
-```
-
-The `gemini` configuration controls the model, 16:9 output, timeout, retries,
-and spacing between requests. The default 120-second interval is conservative
-for a one-request-per-minute limit. Existing `scene_XX.png` files are skipped
-when `images.overwrite` is false, so rerunning the command resumes at the first
-missing scene. Transient 429 and server errors use exponential backoff. Check
-the active model quota in Google AI Studio because limits are applied per
-project and can change by account tier.
 
 ## Optional Google Flow image extension
 
@@ -302,22 +298,6 @@ handled by `pipeline/generate_captions.py` and applied inside `render_video`
 whenever the rendered image is taller than it is wide. 16:9 long-form videos
 are left caption-free.
 
-### Optional: baked highlight text (stick-man style)
-
-For the stick-figure "baked text" style, a short 1-3 word `highlight_text`
-phrase can be written by hand into a scene's entry in `scene_plan.json`,
-alongside its `image_prompt`. `pipeline/bake_text.py` composites that phrase
-in bold caps near the bottom of the scene's image:
-
-```powershell
-.\.venv\Scripts\python.exe -c "from pipeline.project import StoryProject; from pipeline.bake_text import bake_highlight_text; bake_highlight_text(StoryProject(r'projects\my_story'))"
-```
-
-This is not a pipeline stage — run it by hand after `images` and before
-`render`, only for projects using this style. It requires Impact
-(`C:\Windows\Fonts\impact.ttf`) and preserves each untouched AI-generated
-image under `images_raw/` before compositing, so it is always safe to rerun.
-
 ## Create a project
 
 Create a folder under `projects` with a UTF-8 `story.txt`:
@@ -390,6 +370,92 @@ python main.py ".\projects\apollo11" --stages render
 
 The result is saved as
 `projects/<project-name>/final/<project-name>.mp4`.
+
+## Track a finished video
+
+`pipeline/update_tracker.py` adds or updates a project's row in
+`video_tracker_updated.xlsx`. It always derives `Format` (`Short (9:16)` /
+`Long-form (16:9)`) and `Duration` from the actual rendered video via
+`ffprobe` — those two fields are never typed by hand. `Title`, `Description`,
+and `Hashtags` are supplied by whoever calls it (normally the agent, as the
+last step of each `storyvideo-from-title` mode — see "Track the finished
+video" in `SKILL.md`).
+
+```powershell
+# metadata.json: {"title": "...", "description": "...", "hashtags": "a, b, c"}
+.\.venv\Scripts\python.exe -m pipeline.update_tracker <slug> --metadata-json metadata.json
+```
+
+If the tracker is open in Excel, this fails with a permission error — close
+the file and rerun.
+
+## Upload finished videos to YouTube
+
+`pipeline/upload_youtube.py` uploads a project's final video using the title,
+description, and hashtags already recorded for it in `video_tracker_updated.xlsx`,
+then marks that row's `Uploaded` column `TRUE` on success.
+
+One-time setup (see the full walkthrough in the script's module docstring):
+create a Google Cloud project, enable the YouTube Data API v3, create an OAuth
+"Desktop app" client, and save the downloaded JSON as `youtube_client_secret.json`
+in the repository root. Both that file and the `youtube_token.json` it generates
+on first run are gitignored and never uploaded anywhere.
+
+```powershell
+# Preview what would be uploaded, without calling the API or requiring credentials
+.\.venv\Scripts\python.exe -m pipeline.upload_youtube alphazero-alien-chess --dry-run
+.\.venv\Scripts\python.exe -m pipeline.upload_youtube --all --dry-run
+
+# Upload one finished video (opens a browser for sign-in on first run)
+.\.venv\Scripts\python.exe -m pipeline.upload_youtube alphazero-alien-chess
+
+# Upload every tracker row not yet marked Uploaded
+.\.venv\Scripts\python.exe -m pipeline.upload_youtube --all
+```
+
+Every upload defaults to `--privacy private` (`config.json`'s
+`youtube.default_privacy`) regardless of the flags above unless you pass
+`--privacy unlisted` or `--privacy public` explicitly, so nothing goes public
+without you choosing it. `--category` overrides the default category ID
+(`27`, Education).
+
+## Drip-release a daily batch (e.g. 24 shorts on a schedule)
+
+`pipeline/schedule_youtube.py` uploads a batch of videos privately and lets
+YouTube itself release each one publicly at its own scheduled time (via the
+API's `publishAt` field), instead of anything needing to run at the exact
+release moment. Two steps, so there's always a manual approval gate between
+"uploaded" and "going public":
+
+```powershell
+# 1. Upload a batch as private, writes schedules/<date>.json
+.\.venv\Scripts\python.exe -m pipeline.schedule_youtube upload-batch --slugs slug1,slug2,slug3 --dry-run
+.\.venv\Scripts\python.exe -m pipeline.schedule_youtube upload-batch --slugs slug1,slug2,slug3
+
+# 2. Review what's queued
+.\.venv\Scripts\python.exe -m pipeline.schedule_youtube status --date 2026-09-24
+
+# 3. Preview the release schedule, then confirm it for real
+.\.venv\Scripts\python.exe -m pipeline.schedule_youtube approve --date 2026-09-24 --dry-run
+.\.venv\Scripts\python.exe -m pipeline.schedule_youtube approve --date 2026-09-24
+```
+
+`approve` defaults to at most 4 releases per day, a slot every 180 minutes
+starting at 11:00 `America/Los_Angeles` — once a day fills up, the rest of
+the manifest rolls onto the next day(s), so a 24-video batch spreads across
+~6 days instead of being dumped into one (override with `--per-day`,
+`--start`, `--interval-minutes`, `--timezone`). Releasing too many Shorts on
+the same day makes them compete with each other for reach, so keep `--per-day`
+low unless you know the channel can sustain more. Nothing becomes scheduled
+to go public until that command runs for real. The matching slash commands
+are `/video-batch-upload` and `/video-batch-approve`.
+
+**Important:** narration and image-prompt writing in this pipeline are
+intentionally done by an agent, not a script (see "Writing narration and
+image prompts" above) — so generating a fresh nightly batch of videos still
+needs an agent session to actually run each night (e.g. a scheduled Claude
+Code agent), not just this script. `schedule_youtube.py` only automates the
+mechanical upload/release half once the videos already exist.
 
 ## Review and correct a video
 

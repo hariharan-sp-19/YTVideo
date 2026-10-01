@@ -16,15 +16,6 @@
     "denoise": 1.0,
     "overwrite": false
   },
-  "gemini": {
-    "model": "gemini-3.1-flash-image",
-    "api_key_env": "GEMINI_API_KEY",
-    "interval_seconds": 120,
-    "timeout_seconds": 300,
-    "max_retries": 4,
-    "aspect_ratio": "16:9",
-    "image_size": "1K"
-  },
   "comfyui": {
     "url": "http://127.0.0.1:8188",
     "output_dir": "D:\\Projects\\ComfyUI\\output"
@@ -37,5 +28,12 @@
     "enabled": false,
     "track": "",
     "volume_db": -22
+  },
+  "youtube": {
+    "client_secret_path": "youtube_client_secret.json",
+    "token_path": "youtube_token.json",
+    "tracker_path": "video_tracker_updated.xlsx",
+    "default_privacy": "private",
+    "category_id": "27"
   }
 }

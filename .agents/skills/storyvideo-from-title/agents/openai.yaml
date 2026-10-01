@@ -1,4 +1,4 @@
 interface:
   display_name: "StoryVideo from Title"
-  short_description: "Create comic videos or vertical stick-man shorts"
-  default_prompt: "Use $storyvideo-from-title in comic-prompts, comic-finish, or stickman mode for this title or project:"
+  short_description: "Create comic videos or vertical shorts"
+  default_prompt: "Use $storyvideo-from-title in comic-prompts, comic-finish, or facts-comic mode for this title or project:"
