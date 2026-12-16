@@ -6,6 +6,9 @@ scenes, generate an image for each scene, and render the result with FFmpeg,
 optionally mixing in background music and burning in dynamic word-by-word
 captions on vertical videos.
 
+I started this as a side project : Here is my youtube channel
+https://www.youtube.com/@ExplainedInPanels
+
 The pipeline uses:
 
 - VibeVoice or Qwen3-TTS for narration
